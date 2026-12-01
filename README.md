@@ -56,5 +56,5 @@ Each entry of SENSORS is built from DataNiz metadata:
 
 DataNiz Sharing: 
 
-DataNiz sharing is forward-only: once a sensor is shared, new readings are replicated into the receiving user's database, but older readings are not.
-The server is built around this. SHARING_START marks when replication began; for windows that start earlier, the missing part of the teammate's history is fetched from their original database (PEER_DB_URL), and the rest is read from the local copy.
+DataNiz sharing is forward-only: once a topic is shared, new readings are replicated into the receiving user's database, but older readings are not.
+The server is built around this. SHARING_START (our sharing start time) marks when replication began; for windows that start earlier, the missing part of the teammate's history is fetched from their original database (PEER_DB_URL), and the rest is read from the local copy.
