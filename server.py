@@ -80,7 +80,6 @@ def fetchReadings(source, sensorIds, start, end):
     connect = connection(source)
     try:
         curr = connect.cursor()
-        print("running query hello")
         curr.execute(query, (sensorIds["field"], sensorIds["board"],
                              int(start.timestamp()), int(end.timestamp()), sensorIds["field"]))
         rows = curr.fetchall()
