@@ -9,9 +9,9 @@ Q3 = "Which house consumed more electricity in the past 24 hours, and by how muc
 # key = user will type (lowercase, no ?, single spaces)
 # value = official query (Q1, Q2, Q3) that gets sent to the server
 ACCEPTED_QUERIES = {
-    "what is the average moisture inside our kitchen fridges in the past hours, week and month" : Q1,
-    "what is the average water consumption per cycle across our smart dishwashers in the past hour, week and month" : Q2,
-    "which house consumed more electricity in the past 24 hours, and by how much" : Q3
+    "1" : Q1,
+    "2" : Q2,
+    "3" : Q3
 }
 
 REJECT_MESSAGE = "Sorry, this query cannot be processed. Please try one of the supported queries."
@@ -74,7 +74,7 @@ def main():
             supportedQueryMessage()
             continue
 
-        mySocket.send(bytearray(message, encoding='utf-8'))
+        mySocket.send(bytearray(query, encoding='utf-8'))
         myData = mySocket.recv(1024)
         if not myData:
             print("Server closed the connection.")
