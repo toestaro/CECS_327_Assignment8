@@ -3,9 +3,12 @@ import socket
 import zoneinfo
 import collections
 from datetime import datetime, timezone, timedelta
+from dotenv import load_dotenv
 
 import psycopg2
 from psycopg2 import sql
+
+load_dotenv()   # allow to use env
 
 # match the strings to the client
 Q1 = "What is the average moisture inside our kitchen fridges in the past hours, week and month?"
@@ -66,7 +69,7 @@ def classify(field):
 # load the devices from the table's metadata
 def load_devices_metadata(conn, meta_table, house):
     # {} empty slot that will be inserted by the Identifier meta_table (ex. assignment7_metadata)
-    query = sql.SQL("SELECT assetUid, assetType FROM {}").format(sql.Identifier(meta_table))
+    query = sql.SQL('SELECT "assetUid", "assetType" FROM {}').format(sql.Identifier(meta_table))
 
     # fetch all the information inside the metadata and connect it to the correct "device" and "house"
     with conn.cursor() as cur:
