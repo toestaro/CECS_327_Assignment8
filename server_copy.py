@@ -3,6 +3,9 @@ import socket
 import zoneinfo
 import collections
 from datetime import datetime, timezone, timedelta
+from dotenv import load_dotenv
+
+load_dotenv(override=True)          # load environment variables from .env file, overriding existing ones
 
 import psycopg2
 
@@ -48,10 +51,22 @@ def sensorFor(house, sensorType):
 
 def connection(source):
     # source is "local" (my database) or "peer" (teammate's database)
-    url = os.environ.get("LOCAL_DB_URL" if source == "local" else "PEER_DB_URL")
-    if not url:
-        raise RuntimeError(f"Missing environment variable for the {source} database")
-    return psycopg2.connect(url)
+    try:
+        url = os.environ.get("LOCAL_DB_URL" if source == "local" else "PEER_DB_URL")
+        if not url:
+            raise RuntimeError(f"Missing environment variable for the {source} database")
+        return psycopg2.connect(url)
+    except Exception as e:
+        print(f"Not connecting to {source} database bc {e}")
+        raise
+    # url = os.environ.get("LOCAL_DB_URL" if source == "local" else "PEER_DB_URL")
+    # if not url:
+    #     raise RuntimeError(f"Missing environment variable for the {source} database")
+    # return psycopg2.connect(url)            
+    # url = os.environ.get("LOCAL_DB_URL" if source == "local" else "PEER_DB_URL")
+    # if not url:
+    #     raise RuntimeError(f"Missing environment variable for the {source} database")
+    # return psycopg2.connect(url)
 
 # reads one sensor's values between 2 times from either databases
 def fetchReadings(source, sensorIds, start, end):
