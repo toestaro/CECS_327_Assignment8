@@ -58,8 +58,8 @@ def main():
 
     while True:
         # ask user to enter a message to send to the server
-        message = input("Enter a message to send (or 'quit' to exit): ")
-        if message == 'quit':
+        message = input("\nEnter a message to send (or 'q' or 'quit' to exit): ")
+        if message == 'q' or message == 'quit':
             print("Quitting the message...")
             break
 
