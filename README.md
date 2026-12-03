@@ -15,7 +15,7 @@ pip install -r requirements.txt
 # Configuration
 You would need to set up a database connection for your local database and your teammate's database in CMD (Windows).
 
-Inside CMD:
+Inside CMD FOR server.py:
 
 set "LOCAL_DB_URL=postgresql..."
 
