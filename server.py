@@ -3,8 +3,12 @@ import socket
 import zoneinfo
 import collections
 from datetime import datetime, timezone, timedelta
+from dotenv import load_dotenv
 
 import psycopg2
+from psycopg2 import sql
+
+load_dotenv()   # allow to use env
 
 # match the strings to the client
 Q1 = "What is the average moisture inside our kitchen fridges in the past hours, week and month?"
@@ -15,25 +19,110 @@ Q3 = "Which house consumed more electricity in the past 24 hours, and by how muc
 # label when sharing is enabled --> database will only have teammate's data after sharing
 SHARING_START = None # datetime(2026, 11, 25, 19, 0, tzinfo=timezone.utc)
 
-TABLE = "assignment7_virtual"
-LOCAL_HOUSE = "A"  # my house
-PEER_HOUSE = "B"   # teammate's house
+TABLES = {}
+SENSORS = []
+LOCAL_HOUSE = os.environ.get("LOCAL_HOUSE", "A")  # my house
+PEER_HOUSE = os.environ.get("PEER_HOUSE", "B")   # teammate's house
 
 # DataNiz metadata: sensor's ID --> house, device, and type
-SENSORS = [
-    # fridge 1
-    {"house": "A", "device": "fridge1", "type": "moisture",   "id": 8521, "board": "board_assignment7", "field": "moisture_meter"},
-    {"house": "A", "device": "fridge1", "type": "thermistor", "id": 8522, "board": "board_assignment7", "field": "thermistor"},
-    {"house": "A", "device": "fridge1", "type": "ammeter",    "id": 8523, "board": "board_assignment7", "field": "ammeter"},
-    # fridge 2
-    {"house": "A", "device": "fridge2", "type": "moisture",   "id": 8574, "board": "refrigerator2_board", "field": "Moisture Meter - moisture_meter_fridge2"},
-    {"house": "A", "device": "fridge2", "type": "thermistor", "id": 8575, "board": "refrigerator2_board", "field": "thermistor_fridge2"},
-    {"house": "A", "device": "fridge2", "type": "ammeter",    "id": 8573, "board": "refrigerator2_board", "field": "ammeter_fridge2"},
-    # dishwasher
-    {"house": "A", "device": "dishwasher", "type": "water",   "id": 8563, "board": "dishwasher_board", "field": "water consumption"},
-    {"house": "A", "device": "dishwasher", "type": "ammeter", "id": 8535, "board": "dishwasher_board", "field": "ammeter_dishwasher"},
-    # add teammate's IDS
-]
+# list keys in the JSON file that are not the sensor's ID ^
+NOT_SENSOR_KEYS = ('timestamp', 'topic', 'parent_asset_uid', 'asset_uid', 'board_name')
+
+# finds the tables by the ending --> <prefix>_virtual and <prefix>_metadata automatically
+def find_database_tables(conn):
+    # create cursor --> allows Python to send SQL and read results
+    with conn.cursor() as cur:
+        cur.execute("""
+            SELECT table_name FROM information_schema.tables
+            WHERE table_schema = 'public'
+        """)
+        # get the items in the list of rows
+        item_names = [r[0] for r in cur.fetchall()]
+
+    # pull out the prefixes for virtual and metadata and put it in a set of collections w/ no dupes/orders
+    # n[:-8] ==> everything except the last 8 characters since "_virtual" has 8 char
+    virtual = {n[:-len("_virtual")] for n in item_names if n.endswith("_virtual")}
+    meta = {n[:-len("_metadata")] for n in item_names if n.endswith("_metadata")}
+
+    # prefixes that have both tables ==> prefix names cannot be mixed up
+    prefixes = sorted(virtual & meta)
+
+    # problem case
+    if not prefixes:
+        raise RuntimeError("No <prefix>_virtual / <prefix>_metadata table pair found.")
+    if len(prefixes) > 1:
+        print(f"Warning: multiple table pairs found {prefixes}, using '{prefixes[0]}'")
+
+    # build and return table names
+    p = prefixes[0]
+    return f"{p}_virtual", f"{p}_metadata"
+
+# classify the names and group it to its appropriate name --> if it has "moisture.." in the name ==> "moisture"
+def classify(field):
+    f = field.lower()
+    if "moisture"   in f: return "moisture"
+    if "thermistor" in f: return "thermistor"
+    if "ammeter"    in f: return "ammeter"
+    if "water"      in f: return "water"
+    return None
+
+# load the devices from the table's metadata
+def load_devices_metadata(conn, meta_table, house):
+    # {} empty slot that will be inserted by the Identifier meta_table (ex. assignment7_metadata)
+    query = sql.SQL('SELECT "assetUid", "assetType" FROM {}').format(sql.Identifier(meta_table))
+
+    # fetch all the information inside the metadata and connect it to the correct "device" and "house"
+    with conn.cursor() as cur:
+        cur.execute(query)
+        rows = cur.fetchall()
+    return {
+        uid: {"device": str(asset_type).strip().lower(), "house": house}
+        for uid, asset_type in rows
+    }
+
+# load the sensors and return a list w one entry per sensor
+def load_sensors(conn, virtual_table, metadata_devices):
+    query = sql.SQL("""
+        SELECT DISTINCT payload->>'parent_asset_uid', payload->>'board_name', key
+        FROM {}, json_each_text(payload)
+        WHERE key NOT IN %s
+    """).format(sql.Identifier(virtual_table))
+    with conn.cursor() as cur:
+        cur.execute(query, (NOT_SENSOR_KEYS,))  # NOT_SENSOR_KEYS replace %s
+        rows = cur.fetchall()
+
+    # loop thru the results and make a list
+    sensors = []
+    for uid, board, field in rows:
+        # look for keynames
+        sensor_type = classify(field)
+        if sensor_type is None or uid not in metadata_devices:
+            continue
+
+        # build dictionary and add to the list
+        sensors.append({
+            "house": metadata_devices[uid]["house"],
+            "device": metadata_devices[uid]["device"],
+            "type": sensor_type,
+            "board": board,
+            "field": field,
+        })
+    return sensors
+
+# opens its own connection, finds the tables, loads devices and sensors
+def load_source(source, house):
+    conn = connection(source)
+    try:
+        # find tables in database and separate to virtual and metadata --> load into the devices and sensors
+        virtual_table, meta_table = find_database_tables(conn)
+        devices = load_devices_metadata(conn, meta_table, house)
+        sensors = load_sensors(conn, virtual_table, devices)
+    finally:
+        conn.close()
+
+    # put both our databases in a dictionary
+    TABLES[source] = virtual_table
+    return sensors
 
 # Assumptions
 ASSUMED_VOLTS = 120.0        # ammeter gives amps only, so we assume US household voltage
@@ -66,15 +155,15 @@ def fetchReadings(source, sensorIds, start, end):
         origin = "shared-copy"
 
     # sql query
-    query = f"""
+    query = sql.SQL("""
         SELECT (payload->>'timestamp')::bigint AS ts, (payload->>%s)::float AS val
-        FROM {TABLE} 
+        FROM {} 
         WHERE payload->>'board_name' = %s
           AND (payload->>'timestamp')::bigint >= %s
           AND (payload->>'timestamp')::bigint < %s
           AND payload->>%s IS NOT NULL
         ORDER BY ts
-    """
+    """).format(sql.Identifier(TABLES[source]))
 
     # running it
     connect = connection(source)
@@ -99,6 +188,10 @@ def readingsForSensor(sensor, start, end):
     # my house: everything in my database
     if sensor["house"] == LOCAL_HOUSE:
         return fetchReadings("local", sensor, start, end)
+
+    # sharing has not started yet: all of the teammate's data is in their database
+    if SHARING_START is None:
+        return fetchReadings("peer", sensor, start, end)
 
     # teammate's house, where window is complete after sharing: our copy is complete
     if teammateDataWindowComplete(start):
@@ -155,7 +248,7 @@ def houseEnergy(house, start, end):
     origins = []
     for sensor in sensorFor(house, "ammeter"):
         readings = readingsForSensor(sensor, start, end)
-        perDevice[sensor["device"]] = energyKwh(readings)
+        perDevice[sensor["device"]] = perDevice.get(sensor["device"], 0) + energyKwh(readings)  # prevents override so device can have more than 1 entry
         origins += readings
     return sum(perDevice.values()), perDevice, origins
 
@@ -222,6 +315,18 @@ def processQuery(query):
 
 
 def main():
+    global SENSORS
+
+    # local database will load --> if peer is not available it will run local
+    SENSORS = load_source("local", LOCAL_HOUSE)
+    try:
+        SENSORS += load_source("peer", PEER_HOUSE)
+    except Exception as e:
+        print(f"Peer database is not loaded: {e}")
+
+    print(TABLES, len(SENSORS))
+    print(set((s["house"], s['device']) for s in SENSORS))
+
     # allow user to input port number
     port = int(input("Enter port number of the server: "))
     mySocket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

@@ -3,6 +3,8 @@ Team #7: Tara Nguyen and Mindy Yun
 
 A TCP client/server system that answers questions about two smart houses (A and B). Each of us owns one house, with our own DataNiz and our own database. For example, House A is me, and House B is Mindy's. DataNiz sharing copies of each house's future data into the other's database, so every database holds only a small view of the combined data. The server works out what's missing and fetches it from the teammate's original database.
 
+![system architecture](image/system.png)
+
 # Supported Queries:
 The client accepts only these three queries (capitalization and "?" are ignored). Anything else is rejected and never sent to the server.
 1. What is the average moisture inside our kitchen fridges in the past hours, week and month?
