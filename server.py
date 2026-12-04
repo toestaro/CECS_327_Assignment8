@@ -17,10 +17,11 @@ Q3 = "Which house consumed more electricity in the past 24 hours, and by how muc
 
 # configurations
 # label when sharing is enabled --> database will only have teammate's data after sharing
-SHARING_START = None # datetime(2026, 11, 25, 19, 0, tzinfo=timezone.utc)
+SHARING_START = None
 
 TABLES = {}
 SENSORS = []
+DEVICE_UIDS = {}
 LOCAL_HOUSE = os.environ.get("LOCAL_HOUSE", "A")  # my house
 PEER_HOUSE = os.environ.get("PEER_HOUSE", "B")   # teammate's house
 
@@ -116,6 +117,7 @@ def load_source(source, house):
         # find tables in database and separate to virtual and metadata --> load into the devices and sensors
         virtual_table, meta_table = find_database_tables(conn)
         devices = load_devices_metadata(conn, meta_table, house)
+        DEVICE_UIDS[source] = set(devices)
         sensors = load_sensors(conn, virtual_table, devices)
     finally:
         conn.close()
@@ -123,6 +125,31 @@ def load_source(source, house):
     # put both our databases in a dictionary
     TABLES[source] = virtual_table
     return sensors
+
+# detect when sharing starts in the database
+def detect_sharing_start(local_table, peer_uids):
+    # check if it exists first
+    if not peer_uids:
+        return None
+    conn = connection("local")
+    try:
+        query = sql.SQL(""" 
+            SELECT MIN((payload->>'timestamp')::bigint)
+            FROM {}
+            WHERE payload->>'parent_asset_uid' = ANY(%s)
+        """).format(sql.Identifier(local_table))
+        # inside the query with {} or %s --> replace w query and a list of teammate's uid in their data
+        with conn.cursor() as cur:
+            cur.execute(query, (list(peer_uids),))
+            ts = cur.fetchone()[0]  # get the timestamp
+
+    finally:
+        conn.close()
+    # if timestamp doesn't exist in your database --> None
+    if ts is None:
+        return None
+    # else return the timestamp + 1 minute later (make sure it doesn't miss any of the teammate's data)
+    return datetime.fromtimestamp(ts, tz=timezone.utc) + timedelta(minutes=1)
 
 # Assumptions
 ASSUMED_VOLTS = 120.0        # ammeter gives amps only, so we assume US household voltage
@@ -264,6 +291,9 @@ WINDOWS = [
 def averageByWindow(title, sensorType, unit, factor=1.0):
     now = datetime.now(timezone.utc)
     lines = [f"{title}, as of {toPST(now)}:"]
+    # show when sharing starts in the query answers
+    if SHARING_START is not None:
+        lines.append(f"(teammate data copied locally since {toPST(SHARING_START)}.")
     for label, length in WINDOWS:
         parts = []
         for house in (LOCAL_HOUSE, PEER_HOUSE):
@@ -315,7 +345,7 @@ def processQuery(query):
 
 
 def main():
-    global SENSORS
+    global SENSORS, SHARING_START
 
     # local database will load --> if peer is not available it will run local
     SENSORS = load_source("local", LOCAL_HOUSE)
@@ -326,6 +356,14 @@ def main():
 
     print(TABLES, len(SENSORS))
     print(set((s["house"], s['device']) for s in SENSORS))
+
+    # check if SHARING_START has been enabled
+    if "peer" in DEVICE_UIDS:
+        SHARING_START = SHARING_START or detect_sharing_start(TABLES["local"], DEVICE_UIDS["peer"])
+    if SHARING_START is None:
+        print("Sharing has not started...")
+    else:
+        print(f"Sharing started at {toPST(SHARING_START)}")
 
     # allow user to input port number
     port = int(input("Enter port number of the server: "))
